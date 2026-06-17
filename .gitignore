@@ -1,0 +1,26 @@
+# Secrets & credentials — never commit
+.env
+credentials/
+output/
+*.json
+!data/*.sample.json
+
+# Your personal data
+data/resume.pdf
+data/resume.*
+data/recipients.csv
+data/profile.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env.local
+
+#OS/editor
+.DS_Store
+.idea/
+.vscode/
+Thumbs.db
+*.swp

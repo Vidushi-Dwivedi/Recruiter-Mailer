@@ -1,0 +1,120 @@
+--- a/src/recruiter_mailer/format_email.py
++++ b/src/recruiter_mailer/format_email.py
+@@ -0,0 +1,38 @@
++"""Convert the light markdown stored in the sheet's Body cell into HTML for sending.
++
++Supported: **bold**, __bold__, *italic*, _italic_, [text](url), bare URLs,
++and bullet lines starting with "- ", "* ", or "• ". Everything else is plain text
++with line breaks preserved. Kept deliberately small and email-client-safe (inline
++tags + <br>), and mirrored 1:1 in apps_script/Code.gs so both senders match.
++"""
++from __future__ import annotations
++
++import html
++import re
++
++
++def markdown_to_html(text: str) -> str:
++    t = html.escape(text or "", quote=False)
++    # [text](url) links first, before bare-URL linkifying
++    t = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", r'<a href="\2">\1</a>', t)
++    # bold
++    t = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", t)
++    t = re.sub(r"__([^_]+)__", r"<strong>\1</strong>", t)
++    # italic (single * or _, not part of a ** pair)
++    t = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", t)
++    t = re.sub(r"(?<!_)_([^_\n]+)_(?!_)", r"<em>\1</em>", t)
++    # bare URLs -> links (skip ones already inside an href="..." or >text</a>)
++    t = re.sub(r'(?<!["=>])(https?://[^\s<]+)', r'<a href="\1">\1</a>', t)
++    # bullets + line breaks
++    lines = []
++    for ln in t.split("\n"):
++        s = ln.lstrip()
++        if s[:2] in ("- ", "* ") or s.startswith("• "):
++            lines.append("&bull; " + s[2:])
++        else:
++            lines.append(ln)
++    body = "<br>".join(lines)
++    return (
++        '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">'
++        f"{body}</div>"
++    )
+--- a/src/recruiter_mailer/gmail_client.py
++++ b/src/recruiter_mailer/gmail_client.py
+@@ -14,6 +14,7 @@
+ 
+ from googleapiclient.discovery import build
+ 
++from .format_email import markdown_to_html
+ from .gauth import get_credentials
+ 
+ 
+@@ -26,7 +27,9 @@
+         msg = EmailMessage()
+         msg["To"] = to
+         msg["Subject"] = subject
++        # Plain-text fallback (the markdown itself is readable) + HTML alternative.
+         msg.set_content(body)
++        msg.add_alternative(markdown_to_html(body), subtype="html")
+         if attachment is not None:
+             if not attachment.exists():
+                 raise FileNotFoundError(f"Resume/attachment not found: {attachment}")
+--- a/src/recruiter_mailer/templates.py
++++ b/src/recruiter_mailer/templates.py
+@@ -26,6 +26,15 @@
+ - Do NOT write a sign-off or signature block — it is appended automatically.
+ - Stay within the word limit. Tight beats padded.
+ 
++HARD RULES — FORMATTING (light markdown; it is rendered to HTML when sent):
++- Use **double asterisks** to BOLD the few highest-impact items: the current \
++company fact in the hook, and the key metric/skill in each bullet (e.g. \
++**87B rows across 742 pipelines**, **Java/Spring Boot**).
++- Use *single asterisks* for occasional, subtle italic emphasis — sparingly.
++- Start each snapshot bullet line with "- " (a hyphen and a space).
++- Do not overuse bold; if everything is bold, nothing stands out. Bold ~3-6 \
++short phrases total across the whole email.
++
+ STRUCTURE (follow this shape, but make it read naturally — not robotic):
+ 1. "Hi <FirstName>,"
+ 2. One short paragraph: a specific, CURRENT hook about the company drawn ONLY \
+--- a/apps_script/Code.gs
++++ b/apps_script/Code.gs
+@@ -96,9 +96,9 @@
+     if (CONFIG.SIGNATURE) body = body + '\n\n' + CONFIG.SIGNATURE;
+ 
+     try {
+-      var opts = { name: CONFIG.SENDER_NAME };
++      var opts = { name: CONFIG.SENDER_NAME, htmlBody: markdownToHtml_(body) };
+       if (resumeBlob) opts.attachments = [resumeBlob];
+-      GmailApp.sendEmail(email, subject, body, opts);
++      GmailApp.sendEmail(email, subject, body, opts);  // body = plain-text fallback
+       row[col['Status']] = 'SENT';
+       row[col['Sent At']] = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd'T'HH:mm:ss");
+       sent++;
+@@ -112,6 +112,26 @@
+   Logger.log('Sent ' + sent + ' email(s).');
+ }
+ 
++/** Light markdown -> HTML. Mirrors src/recruiter_mailer/format_email.py. */
++function markdownToHtml_(text) {
++  var t = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
++  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>');
++  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
++  t = t.replace(/__([^_]+)__/g, '<strong>$1</strong>');
++  t = t.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
++  t = t.replace(/(?<!_)_([^_\n]+)_(?!_)/g, '<em>$1</em>');
++  t = t.replace(/(?<!["=>])(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>');
++  var lines = t.split('\n');
++  for (var i = 0; i < lines.length; i++) {
++    var s = lines[i].replace(/^\s+/, '');
++    if (s.indexOf('- ') === 0 || s.indexOf('* ') === 0 || s.indexOf('• ') === 0) {
++      lines[i] = '&bull; ' + s.substring(2);
++    }
++  }
++  return '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">'
++    + lines.join('<br>') + '</div>';
++}
++
+ /** Accept a Date cell or "YYYY-MM-DD HH:MM" text. Blank => due now. */
+ function parseWhen_(value) {
+   if (value === '' || value === null || value === undefined) return null;

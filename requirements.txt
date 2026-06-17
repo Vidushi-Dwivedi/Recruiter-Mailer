@@ -1,0 +1,9 @@
+openai>=1.30.0
+google-api-python-client>=2.130.0
+google-auth-oauthlib>=1.2.0
+google-auth>=2.30.0
+python-dotenv>=1.0.0
+rich>=13.7.0
+# Free web research (no API key). For more reliable/dated results instead,
+# set SEARCH_PROVIDER=tavily in .env and: pip install tavily-python
+ddgs>=9.0.0
